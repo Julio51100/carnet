@@ -268,6 +268,32 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, "SF Mono", 
 /* Séance du jour */
 #dayWorkout { display: flex; flex-direction: column; gap: 10px; }
 #dayWorkout:empty { display: none; }
+#dayPrepa:empty { display: none; }
+.prepa .pr-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; }
+.pr-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pr-item { padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-2); }
+.pr-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start; cursor: pointer; }
+.pr-det { margin: 6px 0 0 28px; }
+.pr-det summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--fg-2); }
+.pr-x { margin: 6px 0 0; white-space: pre-line; font-size: 14px; line-height: 1.45; color: var(--fg-2); overflow-wrap: anywhere; }
+.pr-log, .pr-well { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; }
+.pr-well { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 6px; }
+.pr-log label, .pr-well label { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--muted); }
+.pr-log input, .pr-well input { width: 100%; padding: 8px 6px; text-align: center; }
+.pr-wl { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.pr-gym { margin: 4px 0 0 28px; }
+.pr-alerts:empty { display: none; }
+.pr-alerts .alert { margin: 8px 0 0; }
+.pr-row input { margin: 3px 0 0; width: 18px; height: 18px; accent-color: var(--good); }
+.pr-t { font-weight: 600; overflow-wrap: anywhere; }
+.pr-t small { font-weight: 400; font-size: 13px; color: var(--muted); }
+.pr-row em { grid-column: 2; font-style: normal; font-size: 13px; color: var(--muted); }
+.pr-none { margin: 8px 0 0; font-size: 14px; color: var(--fg-2); }
+.pr-more { margin-top: 10px; }
+.pr-more summary { cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--fg-2); }
+.pr-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-top: 12px; }
+.pr-out, .plan-code { margin-top: 10px; font-size: 12.5px; word-break: break-all; }
+.plancard .form-foot { flex-wrap: wrap; }
 .card.dw { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 14px 18px; }
 .dw-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .dw-k { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }
@@ -1233,6 +1259,7 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
             <label class="habit toggle"><input type="checkbox" id="runToggle"><span class="h-name">Cardio</span><em id="runBonusLbl">+350 kcal</em></label>
             <label class="habit weight" for="weightInput" title="Poids du matin, à jeun"><span class="h-name">Poids</span><input type="text" id="weightInput" inputmode="decimal" autocomplete="off" placeholder="—" aria-label="Poids du matin en kg"><em>kg</em></label>
           </div>
+          <div id="dayPrepa"></div>
           <div id="dayWorkout"></div>
         </div>
         <section class="journal" aria-labelledby="mealsTitle">
@@ -1341,6 +1368,10 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
           </div>
         </details>
       <div class="more-wrap">
+        <section class="card plancard" id="planCard" aria-labelledby="planTitle">
+          <h2 id="planTitle">Plan d’entraînement</h2>
+          <div id="planBody"></div>
+        </section>
         <section class="card backup" id="backupCard" aria-labelledby="backupTitle" hidden>
           <h2 id="backupTitle">Sauvegarde</h2>
           <p class="sub" id="backupSub">Ton carnet est enregistré sur cet appareil uniquement. Exporte-le de temps en temps pour ne rien perdre, ou pour le retrouver sur un autre téléphone.</p>
@@ -2549,8 +2580,283 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
   const dayTotals = day => sumVals(day.entries.map(entryVals));
   function dayGoals(day) {
     const g = state.goals;
-    const bonus = day && day.run ? (g.runBonus || 0) : 0;
+    const bonus = (day && day.run ? (g.runBonus || 0) : 0) + prepaBonus(day);
     return Object.assign({}, g, { kcal: g.kcal + bonus, carbs: g.carbs + Math.round(bonus / 4) });
+  }
+
+  /* ================= Plan d’entraînement importé (appli Prépa) =================
+     Code collé depuis l’appli Prépa : « PREPA1. » suivi du JSON en base64url
+     { v: 1, name, from, to, link, s: [[date, id, cat, titre, km, km d’effort, kcal en plus, drapeaux], …] }
+     cat : run, hyrox, gym, race ou bonus ; drapeaux : o (facultative), k (séance clé). Rangé dans settings/prepa.
+     Bonus d’une séance : 0,9 kcal par kilo et par km d’effort (km + D+/100), plus les kcal en plus (ateliers),
+     rien un jour de course. Il s’ajoute aux calories et, divisé par 4, aux glucides, comme le bonus cardio.
+     days/<date>.prepa : séances cochées à la main ce jour-là (absent : celles prévues, sauf les facultatives
+     et celles cochées un autre jour). Rien de personnel dans le code : le plan n’existe que sur l’appareil. */
+  const PREPA_KCAL = 0.9;
+  const PREPA_CATS = ['run', 'hyrox', 'gym', 'race', 'bonus'];
+  const prepaNum = (v, max) => { const x = Number(v); return Number.isFinite(x) && x >= 0 ? Math.min(max, x) : 0; };
+  function normPrepa(data) {
+    if (!data || data.v !== 1 || !Array.isArray(data.s) || !isISO(data.from) || !isISO(data.to) || data.to < data.from) return null;
+    const lo = addDays(data.from, -14), hi = addDays(data.to, 14);
+    const link = typeof data.link === 'string' && /^https:\/\/claude\.ai\/[A-Za-z0-9/_-]{1,200}$/.test(data.link) ? data.link : '';
+    const s = [], byId = new Map(), byDate = new Map();
+    for (const r of data.s.slice(0, 600)) {
+      if (!Array.isArray(r)) continue;
+      const date = r[0], id = r[1], cat = r[2];
+      const title = typeof r[3] === 'string' ? r[3].replace(/\s+/g, ' ').trim().slice(0, 90) : '';
+      if (!isISO(date) || date < lo || date > hi || typeof id !== 'string' || !/^[\w-]{1,40}$/.test(id) || byId.has(id) || !PREPA_CATS.includes(cat) || !title) continue;
+      const f = typeof r[7] === 'string' ? r[7] : '';
+      const det = typeof r[8] === 'string' ? r[8].replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000) : '';
+      const x = { date, id, cat, title, km: prepaNum(r[4], 300), eq: prepaNum(r[5], 400), extra: prepaNum(r[6], 3000), opt: f.includes('o'), key: f.includes('k'), long: f.includes('l'), det };
+      s.push(x);
+      byId.set(id, x);
+      if (!byDate.has(date)) byDate.set(date, []);
+      byDate.get(date).push(x);
+    }
+    if (!s.length) return null;
+    const name = typeof data.name === 'string' && data.name.trim() ? data.name.replace(/\s+/g, ' ').trim().slice(0, 60) : 'Plan d’entraînement';
+    return { name, from: data.from, to: data.to, link, s, byId, byDate, importedAt: prepaNum(data.importedAt, 1e13) };
+  }
+  const prepaBody = p => ({ v: 1, name: p.name, from: p.from, to: p.to, link: p.link, importedAt: p.importedAt,
+    s: p.s.map(x => [x.date, x.id, x.cat, x.title, x.km, x.eq, x.extra, (x.opt ? 'o' : '') + (x.key ? 'k' : '') + (x.long ? 'l' : ''), x.det]) });
+  const prepaWeight = () => latestWeight() || (state.profile && state.profile.weight) || 75;
+  /* Séance notée : les km faits remplacent ceux prévus (même part de dénivelé) */
+  function prepaKcal(x, day) {
+    if (x.cat === 'race') return 0;
+    const lg = day && day.prepaLog && day.prepaLog[x.id];
+    const eq = lg && lg.km > 0 ? (x.km > 0 ? lg.km * x.eq / x.km : lg.km) : x.eq;
+    return Math.round((PREPA_KCAL * prepaWeight() * eq + x.extra) / 10) * 10;
+  }
+  /* Saisies : séance faite (km, durée, FC moyenne, effort) et forme du matin, rangées dans la journée */
+  const PREPA_LOG = [['km', 'Km', 'decimal', 0.1, 300], ['min', 'Durée (min)', 'numeric', 1, 2000], ['hr', 'FC moy.', 'numeric', 30, 230], ['rpe', 'Effort /10', 'numeric', 0, 10]];
+  const PREPA_WELL = [['fcr', 'FC au réveil', 'numeric', 25, 150], ['knee', 'Genou /10', 'numeric', 0, 10], ['legs', 'Jambes /5', 'numeric', 1, 5]];
+  const prepaIn = (v, lo, hi) => { const x = typeof v === 'number' ? v : parseNum(v); return x != null && Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x * 10) / 10 : null; };
+  function normPrepaFields(o, defs) {
+    if (!o || typeof o !== 'object') return null;
+    const out = {};
+    for (const [f, , , lo, hi] of defs) { const v = prepaIn(o[f], lo, hi); if (v != null) out[f] = f === 'legs' ? Math.round(v) : v; }
+    return Object.keys(out).length ? out : null;
+  }
+  function normPrepaLog(v) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const out = {};
+    for (const id of Object.keys(v).slice(0, 12)) { if (!/^[\w-]{1,40}$/.test(id)) continue; const e = normPrepaFields(v[id], PREPA_LOG); if (e) out[id] = e; }
+    return Object.keys(out).length ? out : null;
+  }
+  /* Alertes de forme, mêmes règles que la prépa */
+  function prepaFcBase(date) {
+    const pts = allDays().filter(d => d.date <= date && d.prepaW && d.prepaW.fcr > 25 && d.prepaW.fcr < 120).sort((a, b) => (a.date < b.date ? -1 : 1));
+    if (pts.length < 5) return null;
+    const ref = pts.slice(0, pts.length - 3).slice(-14).map(d => d.prepaW.fcr).sort((a, b) => a - b);
+    return ref.length ? ref[Math.floor(ref.length / 2)] : null;
+  }
+  function prepaAlerts(day) {
+    const out = [], w = day.prepaW || {}, d = day.date;
+    const last = allDays().filter(x => x.date <= d && x.prepaW && x.prepaW.fcr).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-3), b = prepaFcBase(d);
+    if (b != null && last.length === 3 && last.every(x => x.prepaW.fcr >= b + 5) && last[0].date >= addDays(d, -4)) out.push('FC au réveil à +5 bpm ou plus depuis 3 jours (base ' + b + ' bpm) : ta prochaine séance de qualité passe en Z2.');
+    if (w.knee != null && w.knee > 3) out.push('Genou au-dessus de 3/10 : course coupée 3 à 5 jours, vélo ou marche inclinée à la place. Médecin ou kiné si ça dure 2 semaines.');
+    if (w.legs && w.legs <= 2 && [d, addDays(d, 1)].some(x => prepaPlanned(x).some(y => y.long))) out.push('Jambes à ' + w.legs + '/5 avant une sortie longue : coupe-la d’un tiers.');
+    return out.map(t => '<p class="alert">' + esc(t) + '</p>').join('');
+  }
+  const prepaPlanned = date => (state.prepa && state.prepa.byDate.get(date)) || [];
+  const prepaActive = date => !!state.prepa && isISO(date) && date >= addDays(state.prepa.from, -3) && date <= state.prepa.to;
+  /* Une séance cochée un autre jour ne compte plus le jour où elle était prévue */
+  function prepaClaimed(id, date) {
+    for (const d of allDays()) if (d.date !== date && Array.isArray(d.prepa) && d.prepa.includes(id)) return true;
+    return false;
+  }
+  const prepaDefault = date => prepaPlanned(date).filter(x => !x.opt && !prepaClaimed(x.id, date));
+  function prepaDone(day) {
+    const p = state.prepa;
+    if (!p || !day || !isISO(day.date)) return [];
+    if (Array.isArray(day.prepa)) return day.prepa.map(id => p.byId.get(id)).filter(Boolean);
+    return prepaDefault(day.date);
+  }
+  const prepaBonus = day => prepaDone(day).reduce((a, x) => a + prepaKcal(x, day), 0);
+  function prepaMeta(x, day) {
+    const parts = [], lg = day && day.prepaLog && day.prepaLog[x.id];
+    if (lg && lg.km > 0) parts.push(fmt(lg.km, lg.km % 1 ? 1 : 0) + '\u00a0km faits');
+    else if (x.km > 0) parts.push(fmt(x.km, x.km % 1 ? 1 : 0) + '\u00a0km');
+    if (x.cat === 'race') parts.push('jour de course');
+    else { const k = prepaKcal(x, day); parts.push(k > 0 ? '+' + fmt(k, 0) + '\u00a0kcal' : 'sans bonus'); }
+    return parts.join(' · ');
+  }
+  function onPrepa(data) {
+    state.prepaRaw = data || null;
+    state.prepa = normPrepa(data);
+    renderHabits();
+    renderSummary();
+    renderPrepaDay();
+    renderPlanCard();
+    renderSuivi();
+  }
+  function renderPrepaDay() {
+    /* Le poids du calcul, dans la carte du plan, suit la dernière pesée */
+    const kEl = $('#planKg');
+    if (kEl && state.prepa) kEl.textContent = kg1(prepaWeight());
+    const box = $('#dayPrepa');
+    if (!box) return;
+    const d = state.date, day = state.day;
+    if (!prepaActive(d)) { box.innerHTML = ''; return; }
+    /* Saisie en cours dans la carte : on met seulement les chiffres à jour, sans redessiner sous le doigt */
+    const ae = document.activeElement;
+    if (ae && box.contains(ae) && ae.matches('input[type="text"]')) { prepaRefresh(); return; }
+    const p = state.prepa, planned = prepaPlanned(d), done = prepaDone(day), on = new Set(done.map(x => x.id));
+    const list = planned.concat(done.filter(x => !planned.includes(x)));
+    const mon = mondayOf(d), others = [];
+    for (let i = 0; i < 7; i++) {
+      const x = addDays(mon, i);
+      if (x !== d) prepaPlanned(x).forEach(y => { if (!list.includes(y) && y.cat !== 'race') others.push(y); });
+    }
+    /* Les détails ouverts restent ouverts quand la carte se redessine (même jour) */
+    const keep = box.dataset.date === d ? new Set([...box.querySelectorAll('details[open][data-k]')].map(el => el.dataset.k)) : new Set();
+    box.dataset.date = d;
+    const today = todayISO(), past = d <= today, logs = day.prepaLog || {}, w = day.prepaW || {};
+    const field = (attr, id, f, label, mode, v) => '<label><span>' + label + '</span><input type="text" inputmode="' + mode + '" autocomplete="off" ' + attr + '="' + esc(id) + '" data-f="' + f + '" value="' + (v == null ? '' : esc(fmtInput(v))) + '"></label>';
+    const item = (x, when) => {
+      const ck = on.has(x.id);
+      let h = '<li class="pr-item"><label class="pr-row"><input type="checkbox" data-prepa="' + esc(x.id) + '"' + (ck ? ' checked' : '') + '>' +
+        '<span class="pr-t">' + esc(x.title) + (x.opt ? ' <small>· facultative</small>' : '') + '</span>' +
+        '<em' + (when ? '' : ' data-plk="' + esc(x.id) + '"') + '>' + (when ? esc(cap1(dfWdN.format(dateOf(x.date)))) + ' · ' : '') + esc(prepaMeta(x, day)) + '</em></label>';
+      if (x.det) h += '<details class="pr-det" data-k="' + esc(x.id) + '"' + (keep.has(x.id) ? ' open' : '') + '><summary>Détails</summary><p class="pr-x">' + esc(x.det) + '</p></details>';
+      if (ck && past && x.cat !== 'gym' && x.cat !== 'race') h += '<div class="pr-log">' + PREPA_LOG.map(([f, l, m]) => field('data-pl', x.id, f, l, m, (logs[x.id] || {})[f])).join('') + '</div>';
+      if (ck && x.cat === 'gym') h += '<p class="pr-gym"><button type="button" class="linkbtn" data-action="tab" data-tab="seances">Note-la dans Séances</button></p>';
+      return h + '</li>';
+    };
+    const title = d === today ? 'Entraînement du jour' : d < today ? 'Entraînement de ce jour' : 'Entraînement prévu';
+    box.innerHTML = '<section class="card prepa" aria-labelledby="prepaTitle"><div class="pr-head"><h2 class="section-title" id="prepaTitle">' + title + '</h2>' +
+      (p.link ? '<a class="linkbtn" href="' + esc(p.link) + '" target="_blank" rel="noopener">Ouvrir la prépa</a>' : '') + '</div>' +
+      (past ? '<p class="pr-wl">' + (d === today ? 'Ce matin' : 'Ce matin-là') + '</p><div class="pr-well" role="group" aria-label="Forme du matin">' +
+        PREPA_WELL.map(([f, l, m]) => field('data-pw', 'w', f, l, m, w[f])).join('') + '</div><div class="pr-alerts" data-pwa>' + prepaAlerts(day) + '</div>' : '') +
+      (list.length ? '<ul class="pr-list">' + list.map(x => item(x, false)).join('') + '</ul>' : '<p class="pr-none">Pas de séance prévue ce jour-là.</p>') +
+      (list.some(x => x.cat === 'race') ? '<p class="run-note">Jour de course : pas de bonus calculé, mange selon ton plan de ravitaillement.</p>' : '') +
+      (others.length ? '<details class="pr-more" data-k="more"' + (keep.has('more') ? ' open' : '') + '><summary>Fait une autre séance de la semaine ?</summary><ul class="pr-list">' + others.map(x => item(x, true)).join('') + '</ul></details>' : '') +
+      '<div class="pr-foot">' + (Array.isArray(day.prepa) ? '<button type="button" class="linkbtn" data-action="prepa-reset">Revenir au plan</button>' : '<span></span>') +
+      '<button type="button" class="btn small ghost" data-action="prepa-export">Copier pour la prépa</button></div>' +
+      '<textarea class="pr-out" rows="3" readonly hidden aria-label="Code pour la prépa"></textarea></section>';
+  }
+  function prepaRefresh() {
+    const box = $('#dayPrepa');
+    if (!box || !state.prepa) return;
+    box.querySelectorAll('[data-plk]').forEach(el => { const x = state.prepa.byId.get(el.dataset.plk); if (x) el.textContent = prepaMeta(x, state.day); });
+    const a = box.querySelector('[data-pwa]');
+    if (a) a.innerHTML = prepaAlerts(state.day);
+  }
+  function onPrepaInput(t) {
+    const p = state.prepa;
+    if (!p) return;
+    const isW = t.hasAttribute('data-pw'), f = t.dataset.f, def = (isW ? PREPA_WELL : PREPA_LOG).find(x => x[0] === f);
+    if (!def) return;
+    const raw = t.value.trim(), v = raw === '' ? null : prepaIn(raw, def[3], def[4]);
+    if (raw !== '' && v == null) { t.setAttribute('aria-invalid', 'true'); return; }
+    t.removeAttribute('aria-invalid');
+    if (isW) {
+      const w = Object.assign({}, state.day.prepaW || {});
+      if (v == null) delete w[f]; else w[f] = f === 'legs' ? Math.round(v) : v;
+      state.day.prepaW = Object.keys(w).length ? w : null;
+    } else {
+      const id = t.dataset.pl;
+      if (!p.byId.has(id)) return;
+      const all = Object.assign({}, state.day.prepaLog || {}), lg = Object.assign({}, all[id] || {});
+      if (v == null) delete lg[f]; else lg[f] = v;
+      if (Object.keys(lg).length) all[id] = lg; else delete all[id];
+      state.day.prepaLog = Object.keys(all).length ? all : null;
+    }
+    touchDay(false);
+    prepaRefresh();
+    renderSummary();
+  }
+  function togglePrepa(id, checked) {
+    const p = state.prepa;
+    if (!p || !p.byId.has(id)) { renderPrepaDay(); return; }
+    let ids = prepaDone(state.day).map(x => x.id);
+    ids = checked ? (ids.includes(id) ? ids : ids.concat(id)) : ids.filter(x => x !== id);
+    const def = prepaDefault(state.date).map(x => x.id);
+    state.day.prepa = ids.length === def.length && ids.every(x => def.includes(x)) ? null : ids;
+    touchDay(true);
+    renderSummary();
+    renderPrepaDay();
+    renderExtras();
+  }
+  function resetPrepaDay() {
+    state.day.prepa = null;
+    touchDay(true);
+    renderSummary();
+    renderPrepaDay();
+    renderExtras();
+  }
+  function renderPlanCard() {
+    const box = $('#planBody');
+    if (!box) return;
+    const p = state.prepa;
+    const form = '<label class="sr" for="planCode">Code du plan</label><textarea id="planCode" class="plan-code" rows="3" placeholder="Colle ici le code de la prépa" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>' +
+      '<div class="form-foot"><button type="button" class="btn small primary" data-action="plan-import">' + (p ? 'Mettre à jour le plan' : 'Importer le plan') + '</button></div><div id="planMsg" aria-live="polite"></div>';
+    if (!p) {
+      box.innerHTML = '<p class="sub">Tu suis un plan dans l’appli Prépa ? Colle son code ici : la séance du jour s’affiche dans Jour, et ce qu’elle te coûte s’ajoute à tes calories et à tes glucides.</p>' +
+        '<details class="paste"><summary>Coller le code</summary>' + form + '</details>';
+      return;
+    }
+    box.innerHTML = '<p class="sub"><strong>' + esc(p.name) + '</strong> · du ' + esc(dfDM.format(dateOf(p.from))) + ' au ' + esc(dfDM.format(dateOf(p.to))) + ' · ' + p.s.length + ' séances' +
+      (p.importedAt ? ' · importé ' + esc(agoText(p.importedAt)) : '') + '</p>' +
+      '<p class="aside-text">Bonus d’une séance : environ 0,9\u00a0kcal par kilo et par kilomètre (100\u00a0m de dénivelé comptent comme 1\u00a0km), plus les ateliers. Il s’ajoute aux calories et, divisé par 4, aux glucides. Calculé avec ta dernière pesée : <span id="planKg">' + kg1(prepaWeight()) + '</span>\u00a0kg.</p>' +
+      '<div class="form-foot"><button type="button" class="btn small" data-action="prepa-export">Copier pour la prépa</button><button type="button" class="btn small ghost" data-action="plan-remove">Retirer le plan</button></div>' +
+      '<textarea class="pr-out" rows="3" readonly hidden aria-label="Code pour la prépa"></textarea>' +
+      '<details class="paste"><summary>Mettre à jour le plan</summary>' + form + '</details>';
+  }
+  function importPrepaCode() {
+    const ta = $('#planCode'), msg = $('#planMsg');
+    const say = t => { if (msg) msg.innerHTML = '<p class="alert">' + esc(t) + '</p>'; };
+    const m = String(ta ? ta.value : '').match(/PREPA1\.([A-Za-z0-9_-]{20,})/);
+    if (!m) { say('Code introuvable. Dans la prépa, touche «\u00a0Copier le plan pour Nutrisport\u00a0», puis colle-le ici en entier.'); return; }
+    let p = null;
+    try { p = normPrepa(JSON.parse(b64urlDecode(m[1]))); } catch (e) { p = null; }
+    if (!p) { say('Ce code est incomplet ou abîmé. Recopie-le depuis la prépa.'); return; }
+    if (!state.store || state.readOnly) { say('Impossible d’enregistrer le plan ici.'); return; }
+    const prev = state.prepaRaw;
+    p.importedAt = Date.now();
+    save('settings/prepa', prepaBody(p));
+    toast('Plan importé : ' + p.s.length + ' séances', prev ? 'Annuler' : null, prev ? () => save('settings/prepa', prev) : null);
+  }
+  function removePrepa() {
+    const prev = state.prepaRaw;
+    if (!prev || !state.store || state.readOnly) return;
+    remove('settings/prepa');
+    toast('Plan retiré', 'Annuler', () => save('settings/prepa', prev));
+  }
+  /* Code pour la prépa : « NS1. » suivi du JSON en base64url
+     { v: 1, app: 'nutrisport', at, r: [début, fin] (période dont les pesées font foi), w: [[date, kg], …], wo: [[date, nom], …],
+       pl: [[date, id, km, min, fc, effort], …] (séances notées ou cochées à la main), pw: [[date, fc au réveil, genou, jambes], …] } */
+  function exportForPrepa(btn) {
+    const p = state.prepa;
+    if (!p) return;
+    const today = todayISO(), from = addDays(p.from, -35);
+    const days = allDays().filter(d => d.date >= from && d.date <= today);
+    const w = days.filter(d => d.weight != null).sort((a, b) => (a.date < b.date ? -1 : 1)).map(d => [d.date, Math.round(d.weight * 10) / 10]);
+    const wo = state.workouts.filter(x => x.date >= addDays(p.from, -7) && isDone(x)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .map(x => [x.date, String(x.name || 'Séance').slice(0, 60)]);
+    const old = state.history.reduce((m, d) => (d.date < m ? d.date : m), today);
+    const r0 = state.historyCapped && old > from ? old : from;
+    /* Séances confirmées (notées, ou cochées à la main) et forme du matin */
+    const pl = [], pw = [], fromPlan = addDays(p.from, -7), nn = v => (v == null ? null : v);
+    days.filter(d => d.date >= fromPlan).sort((a, b) => (a.date < b.date ? -1 : 1)).forEach(d => {
+      const lg = d.prepaLog || {};
+      prepaDone(d).forEach(x => {
+        const l = lg[x.id];
+        if (x.cat === 'race' || (!l && !Array.isArray(d.prepa))) return;
+        pl.push([d.date, x.id, nn(l && l.km), nn(l && l.min), nn(l && l.hr), nn(l && l.rpe)]);
+      });
+      if (d.prepaW) pw.push([d.date, nn(d.prepaW.fcr), nn(d.prepaW.knee), nn(d.prepaW.legs)]);
+    });
+    const code = 'NS1.' + b64urlEncode(JSON.stringify({ v: 1, app: 'nutrisport', at: Date.now(), r: [r0, today], w, wo, pl, pw }));
+    const card = btn && btn.closest('.card'), out = card ? card.querySelector('.pr-out') : null;
+    const show = () => {
+      if (out) { out.hidden = false; out.value = code; out.focus(); out.select(); }
+      toast('Copie le code affiché, puis colle-le dans la prépa.');
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(() => toast('Code copié : colle-le dans la prépa, onglet Suivi.'), show);
+      else show();
+    } catch (e) { show(); }
   }
   const calcKcal = v => 4 * (v.protein || 0) + 4 * (v.carbs || 0) + 9 * (v.fat || 0) + 2 * (v.fiber || 0);
   const kcalMismatch = p => p.kcal > 0 && Math.abs(calcKcal(p) - p.kcal) > Math.max(20, p.kcal * 0.15);
@@ -3287,15 +3593,22 @@ function consFood(t, idx, byId, prev, viaNi) {
   function normDay(date, d) {
     d = d || {};
     const w = parseNum(d.weight);
-    return { date, entries: Array.isArray(d.entries) ? d.entries.map(normEntry).filter(Boolean) : [], weight: w && w > 20 && w < 400 ? w : null, run: !!d.run, creatine: !!d.creatine, water: !!d.water, updatedAt: Number(d.updatedAt) || 0 };
+    const pr = Array.isArray(d.prepa) ? d.prepa.filter(x => typeof x === 'string' && /^[\w-]{1,40}$/.test(x)).slice(0, 12) : null;
+    return { date, entries: Array.isArray(d.entries) ? d.entries.map(normEntry).filter(Boolean) : [], weight: w && w > 20 && w < 400 ? w : null, run: !!d.run, creatine: !!d.creatine, water: !!d.water,
+      prepa: pr, prepaLog: normPrepaLog(d.prepaLog), prepaW: normPrepaFields(d.prepaW, PREPA_WELL), updatedAt: Number(d.updatedAt) || 0 };
   }
-  const emptyDay = date => ({ date, entries: [], weight: null, run: false, creatine: false, water: false, updatedAt: 0 });
+  const emptyDay = date => ({ date, entries: [], weight: null, run: false, creatine: false, water: false, prepa: null, prepaLog: null, prepaW: null, updatedAt: 0 });
   function dayBody(day) {
-    return {
+    const b = {
       date: day.date,
       entries: day.entries.map(e => ({ id: e.id, pid: e.pid, name: e.name, unit: e.unit, ref: e.ref, n: Object.assign({}, e.n), qty: e.qty, meal: e.meal })),
       weight: day.weight, run: day.run, creatine: day.creatine, water: day.water, updatedAt: day.updatedAt
     };
+    /* Séances du plan cochées à la main (champ ignoré par les anciennes versions) */
+    if (Array.isArray(day.prepa)) b.prepa = day.prepa.slice();
+    if (day.prepaLog) b.prepaLog = JSON.parse(JSON.stringify(day.prepaLog));
+    if (day.prepaW) b.prepaW = Object.assign({}, day.prepaW);
+    return b;
   }
   const cloneDay = d => normDay(d.date, dayBody(d));
   function normTemplate(id, d) {
@@ -3454,6 +3767,8 @@ function consFood(t, idx, byId, prev, viaNi) {
   state.day = emptyDay(state.date);
   state.genSettings = normGenSettings(null);
   state.foods = normFoods(null);
+  state.prepa = null;
+  state.prepaRaw = null;
   const recentlyDeleted = new Map();
   const markDeleted = path => recentlyDeleted.set(path, Date.now());
   const wasDeleted = path => { const t = recentlyDeleted.get(path); return !!t && Date.now() - t < 15000; };
@@ -3617,7 +3932,7 @@ function consFood(t, idx, byId, prev, viaNi) {
           }
         };
         const readSetting = async s => { const snap = await db.doc(prefix + 'settings/' + s).get(); if (snap.exists) out['settings/' + s] = snap.data(); };
-        await Promise.all(['products', 'meals', 'programs', 'exercises', 'days', 'workouts'].map(readCol).concat(['goals', 'profile', 'generator', 'foods', 'ui', 'me'].map(readSetting)));
+        await Promise.all(['products', 'meals', 'programs', 'exercises', 'days', 'workouts'].map(readCol).concat(['goals', 'profile', 'generator', 'foods', 'ui', 'me', 'prepa'].map(readSetting)));
         return out;
       }
     };
@@ -3877,6 +4192,7 @@ function consFood(t, idx, byId, prev, viaNi) {
     renderJournalTools();
     renderMealRedo();
     renderHabits();
+    if (state.prepa) { renderSummary(); renderPrepaDay(); }
     renderSuivi();
     renderBackupNudge();
     if (state.tab === 'seances' && !state.wOpen && !state.tDraft) renderSeances();
@@ -4126,6 +4442,7 @@ function consFood(t, idx, byId, prev, viaNi) {
     renderDaybar();
     renderHabits();
     renderSummary();
+    renderPrepaDay();
     renderDayWorkout();
     renderJournal();
     renderJournalTools();
@@ -4210,6 +4527,8 @@ function consFood(t, idx, byId, prev, viaNi) {
     $('#waterToggle').checked = !!state.day.water;
     $('#waterLbl').textContent = fmt(waterTarget(), 1) + ' L';
     $('#runToggle').checked = !!state.day.run;
+    const runName = $('#runToggle').parentElement.querySelector('.h-name');
+    if (runName) runName.textContent = prepaActive(state.date) ? 'Autre cardio' : 'Cardio';
     $('#runBonusLbl').textContent = state.goals.runBonus ? '+' + fmt(state.goals.runBonus, 0) + ' kcal' : '';
     const wi = $('#weightInput');
     if (document.activeElement !== wi) { wi.value = state.day.weight != null ? fmtInput(state.day.weight) : ''; wi.removeAttribute('aria-invalid'); }
@@ -4219,7 +4538,7 @@ function consFood(t, idx, byId, prev, viaNi) {
     return '<span class="state ' + (st.cls || '') + '">' + (st.icon ? '<span aria-hidden="true">' + st.icon + '</span>' : '') + esc(st.text) + '</span>';
   }
   function renderSummary() {
-    const t = dayTotals(state.day), g = dayGoals(state.day);
+    const t = dayTotals(state.day), g = dayGoals(state.day), pb = prepaBonus(state.day);
     const past = state.date < todayISO();
     /* Le chiffre du jour : ce qu’il reste à manger, ou l’objectif atteint, ou le dépassement */
     let lbl = 'Calories', big = fmt(t.kcal, 0), cls = '';
@@ -4250,6 +4569,7 @@ function consFood(t, idx, byId, prev, viaNi) {
         '<div class="kbar" role="img" aria-label="' + fmt(t.kcal, 0) + ' kcal sur ' + fmt(g.kcal, 0) + ', soit ' + fmt(fill, 0) + ' % de l’objectif">' + segs + '</div>' +
         '<p class="ksub"><span><strong>' + fmt(t.kcal, 0) + '</strong> mangées</span><span class="of">objectif <strong>' + fmt(g.kcal, 0) + '</strong> kcal</span></p>' +
         (state.day.run && state.goals.runBonus ? '<p class="run-note">Jour de cardio : +' + fmt(state.goals.runBonus, 0) + ' kcal et +' + fmt(Math.round(state.goals.runBonus / 4), 0) + ' g de glucides sur l’objectif.</p>' : '') +
+        (pb > 0 ? '<p class="run-note">Entraînement : +' + fmt(pb, 0) + '\u00a0kcal et +' + fmt(Math.round(pb / 4), 0) + '\u00a0g de glucides sur l’objectif.</p>' : '') +
       '</div>' +
       '<div class="macros">' + macroRows + '</div>' +
       '<dl class="others">' +
@@ -5136,7 +5456,8 @@ function consFood(t, idx, byId, prev, viaNi) {
   function consTarget(P) {
     const g = state.goals, bonus = g.runBonus || 0;
     const run = P.cardio == null ? !!state.day.run : P.cardio;
-    const t = { kcal: g.kcal + (run ? bonus : 0), protein: g.protein, carbs: g.carbs + (run ? Math.round(bonus / 4) : 0), fat: g.fat };
+    const extra = (run ? bonus : 0) + prepaBonus(state.day);
+    const t = { kcal: g.kcal + extra, protein: g.protein, carbs: g.carbs + Math.round(extra / 4), fat: g.fat };
     const ex = {};
     if (P.kcal) { t.kcal = Math.max(800, P.kcal.rel ? t.kcal + P.kcal.v : P.kcal.v); ex.kcal = true; }
     ['protein', 'carbs', 'fat'].forEach(k => { if (P.macros[k] != null) { t[k] = P.macros[k]; ex[k] = true; } });
@@ -8052,7 +8373,7 @@ function consFood(t, idx, byId, prev, viaNi) {
     const data = Array.from({ length: 14 }, (_, i) => {
       const date = addDays(end, i - 13), d = map.get(date);
       const has = !!(d && d.entries.length);
-      return { date, kcal: has ? dayTotals(d).kcal : null, goal: dayGoals(d || { run: false }).kcal };
+      return { date, kcal: has ? dayTotals(d).kcal : null, goal: dayGoals(d || { date, run: false }).kcal };
     });
     if (data.every(d => d.kcal == null)) { box.innerHTML = '<p class="chart-empty">Les calories de tes 14 derniers jours apparaîtront ici.</p>'; return; }
     const W = Math.max(300, Math.floor(box.clientWidth || 640)), H = 210;
@@ -8546,6 +8867,8 @@ function consFood(t, idx, byId, prev, viaNi) {
     foodsTimer = null;
     state.foods = normFoods(null);
     state.me = normMe(null);
+    state.prepa = null;
+    state.prepaRaw = null;
     state.goalsDirty = false;
     recentlyDeleted.clear();
     stopRest();
@@ -8628,6 +8951,10 @@ function consFood(t, idx, byId, prev, viaNi) {
         case 'welcome-hide': state.ui = { welcomeHidden: true }; save('settings/ui', { welcomeHidden: true, updatedAt: Date.now() }); renderWelcome(); toast('Tu retrouveras ces étapes dans les onglets Objectifs, Produits et Séances, et ton profil en haut de l’écran'); break;
         case 'starter-products': addStarterProducts(); break;
         case 'backup-export': exportBackup(); break;
+        case 'plan-import': importPrepaCode(); break;
+        case 'plan-remove': removePrepa(); break;
+        case 'prepa-export': exportForPrepa(b); break;
+        case 'prepa-reset': resetPrepaDay(); break;
         case 'nudge-later': lsSet('cpm.nudgeLater', Date.now() + 7 * 864e5); renderBackupNudge(); break;
         case 'install': promptInstall(); break;
         case 'install-later': lsSet('cpm.installLater', Date.now() + 7 * 864e5); renderInstall(); break;
@@ -8926,7 +9253,8 @@ function consFood(t, idx, byId, prev, viaNi) {
 
     document.addEventListener('input', e => {
       const t = e.target;
-      if (t.matches('[data-qty]')) onEntryQty(t);
+      if (t.matches('input[data-pl], input[data-pw]')) onPrepaInput(t);
+      else if (t.matches('[data-qty]')) onEntryQty(t);
       else if (t.matches('[data-sk]')) onSetInput(t);
       else if (t.id === 'weightInput') onWeight(t);
       else if (t.id === 'wt-date') wtHint();
@@ -8960,6 +9288,7 @@ function consFood(t, idx, byId, prev, viaNi) {
       else if (t.id === 'backupFile') { const f = t.files && t.files[0]; t.value = ''; if (f) readBackup(f); }
       else if (t.id === 'meFile') { const f = t.files && t.files[0]; t.value = ''; if (f) onMePhoto(f); }
       else if (t.id === 'runToggle') { state.day.run = t.checked; touchDay(true); renderSummary(); renderExtras(); }
+      else if (t.matches('input[data-prepa]')) togglePrepa(t.dataset.prepa, t.checked);
       else if (t.id === 'creaToggle') { state.day.creatine = t.checked; touchDay(true); renderHabits(); }
       else if (t.id === 'waterToggle') { state.day.water = t.checked; touchDay(true); }
       else if (t.id === 'copyFrom') { const v = t.value; t.value = ''; if (v) copyFromDate(v); }
@@ -9184,6 +9513,7 @@ function consFood(t, idx, byId, prev, viaNi) {
     s.watchDoc('settings/foods', onFoods);
     s.watchDoc('settings/ui', onUi);
     s.watchDoc('settings/me', onMe);
+    s.watchDoc('settings/prepa', onPrepa);
     s.watchCol('days', onHistory, { order: 'date', dir: 'desc', limit: HISTORY_DAYS });
     s.watchCol('workouts', onWorkouts, { order: 'date', dir: 'desc', limit: 400 });
     s.watchCol('programs', onPrograms);
