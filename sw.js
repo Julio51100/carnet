@@ -3,7 +3,7 @@
      récupérée en arrière-plan et proposée (« Recharger ») dès qu’elle est prête.
    - Polices, icônes, photos d’exercices et lecteur de codes-barres sont servis depuis le téléphone une fois téléchargés.
    Fichier généré par src/build_site.py : ne pas modifier à la main. */
-const VERSION = '2026-11-12.befae8';
+const VERSION = '2026-12-13.58a53b';
 /* Caches propres à l’adresse de l’appli : une autre appli du même site n’y touche pas */
 const PREFIX = 'carnet:' + new URL(self.registration.scope).pathname + ':';
 const CORE = PREFIX + 'core-' + VERSION;
