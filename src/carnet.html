@@ -276,8 +276,8 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, "SF Mono", 
 .pr-det { margin: 6px 0 0 28px; }
 .pr-det summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--fg-2); }
 .pr-x { margin: 6px 0 0; white-space: pre-line; font-size: 14px; line-height: 1.45; color: var(--fg-2); overflow-wrap: anywhere; }
-.pr-log, .pr-well { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; }
-.pr-well { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 6px; }
+.pr-log, .pr-well { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; }
+.pr-well { margin-top: 6px; }
 .pr-log label, .pr-well label { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--muted); }
 .pr-log input, .pr-well input { width: 100%; padding: 8px 6px; text-align: center; }
 .pr-wl { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
@@ -2620,21 +2620,30 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
   const prepaBody = p => ({ v: 1, name: p.name, from: p.from, to: p.to, link: p.link, importedAt: p.importedAt,
     s: p.s.map(x => [x.date, x.id, x.cat, x.title, x.km, x.eq, x.extra, (x.opt ? 'o' : '') + (x.key ? 'k' : '') + (x.long ? 'l' : ''), x.det]) });
   const prepaWeight = () => latestWeight() || (state.profile && state.profile.weight) || 75;
-  /* Séance notée : les km faits remplacent ceux prévus (même part de dénivelé) */
+  /* D+ prévu d'une séance (km d'effort = km + D+/100) */
+  const prepaDpPlan = x => Math.max(0, Math.round((x.eq - x.km) * 100));
+  /* Séance notée : les km et le D+ faits remplacent ceux prévus. Sans D+ noté, le D+ prévu suit les km faits (même part de dénivelé). */
+  function prepaEffort(x, lg) {
+    const hasKm = !!(lg && lg.km > 0), hasDp = !!(lg && lg.dp != null);
+    if (!hasKm && !hasDp) return x.eq;
+    const km = hasKm ? lg.km : x.km;
+    const dp = hasDp ? lg.dp : (x.km > 0 ? prepaDpPlan(x) * km / x.km : 0);
+    return km + dp / 100;
+  }
   function prepaKcal(x, day) {
     if (x.cat === 'race') return 0;
     const lg = day && day.prepaLog && day.prepaLog[x.id];
-    const eq = lg && lg.km > 0 ? (x.km > 0 ? lg.km * x.eq / x.km : lg.km) : x.eq;
-    return Math.round((PREPA_KCAL * prepaWeight() * eq + x.extra) / 10) * 10;
+    return Math.round((PREPA_KCAL * prepaWeight() * prepaEffort(x, lg) + x.extra) / 10) * 10;
   }
-  /* Saisies : séance faite (km, durée, FC moyenne, effort) et forme du matin, rangées dans la journée */
-  const PREPA_LOG = [['km', 'Km', 'decimal', 0.1, 300], ['min', 'Durée (min)', 'numeric', 1, 2000], ['hr', 'FC moy.', 'numeric', 30, 230], ['rpe', 'Effort /10', 'numeric', 0, 10]];
+  /* Saisies : séance faite (km, D+, durée, FC moyenne, effort) et forme du matin, rangées dans la journée */
+  const PREPA_LOG = [['km', 'Km', 'decimal', 0.1, 300], ['dp', 'D+ (m)', 'numeric', 0, 15000], ['min', 'Durée (min)', 'numeric', 1, 2000], ['hr', 'FC moy.', 'numeric', 30, 230], ['rpe', 'Effort /10', 'numeric', 0, 10]];
+  const PREPA_INT = ['legs', 'dp'];   /* jambes /5 et D+ en mètres : nombres entiers */
   const PREPA_WELL = [['fcr', 'FC au réveil', 'numeric', 25, 150], ['knee', 'Genou /10', 'numeric', 0, 10], ['legs', 'Jambes /5', 'numeric', 1, 5]];
   const prepaIn = (v, lo, hi) => { const x = typeof v === 'number' ? v : parseNum(v); return x != null && Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x * 10) / 10 : null; };
   function normPrepaFields(o, defs) {
     if (!o || typeof o !== 'object') return null;
     const out = {};
-    for (const [f, , , lo, hi] of defs) { const v = prepaIn(o[f], lo, hi); if (v != null) out[f] = f === 'legs' ? Math.round(v) : v; }
+    for (const [f, , , lo, hi] of defs) { const v = prepaIn(o[f], lo, hi); if (v != null) out[f] = PREPA_INT.includes(f) ? Math.round(v) : v; }
     return Object.keys(out).length ? out : null;
   }
   function normPrepaLog(v) {
@@ -2675,8 +2684,12 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
   const prepaBonus = day => prepaDone(day).reduce((a, x) => a + prepaKcal(x, day), 0);
   function prepaMeta(x, day) {
     const parts = [], lg = day && day.prepaLog && day.prepaLog[x.id];
-    if (lg && lg.km > 0) parts.push(fmt(lg.km, lg.km % 1 ? 1 : 0) + '\u00a0km faits');
-    else if (x.km > 0) parts.push(fmt(x.km, x.km % 1 ? 1 : 0) + '\u00a0km');
+    const kmT = v => fmt(v, v % 1 ? 1 : 0) + '\u00a0km', dpT = v => fmt(v, 0) + '\u00a0m D+';
+    const hasKm = !!(lg && lg.km > 0), hasDp = !!(lg && lg.dp != null);
+    if (hasKm && hasDp) parts.push(kmT(lg.km) + ' et ' + dpT(lg.dp) + ' faits');
+    else if (hasKm) parts.push(kmT(lg.km) + ' faits');
+    else if (hasDp) parts.push(dpT(lg.dp) + ' faits');
+    else if (x.km > 0) parts.push(kmT(x.km));
     if (x.cat === 'race') parts.push('jour de course');
     else { const k = prepaKcal(x, day); parts.push(k > 0 ? '+' + fmt(k, 0) + '\u00a0kcal' : 'sans bonus'); }
     return parts.join(' · ');
@@ -2719,7 +2732,7 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
         '<span class="pr-t">' + esc(x.title) + (x.opt ? ' <small>· facultative</small>' : '') + '</span>' +
         '<em' + (when ? '' : ' data-plk="' + esc(x.id) + '"') + '>' + (when ? esc(cap1(dfWdN.format(dateOf(x.date)))) + ' · ' : '') + esc(prepaMeta(x, day)) + '</em></label>';
       if (x.det) h += '<details class="pr-det" data-k="' + esc(x.id) + '"' + (keep.has(x.id) ? ' open' : '') + '><summary>Détails</summary><p class="pr-x">' + esc(x.det) + '</p></details>';
-      if (ck && past && x.cat !== 'gym' && x.cat !== 'race') h += '<div class="pr-log">' + PREPA_LOG.map(([f, l, m]) => field('data-pl', x.id, f, l, m, (logs[x.id] || {})[f])).join('') + '</div>';
+      if (ck && past && x.cat !== 'gym' && x.cat !== 'race') h += '<div class="pr-log">' + PREPA_LOG.filter(([f]) => f !== 'dp' || x.cat !== 'hyrox').map(([f, l, m]) => field('data-pl', x.id, f, l, m, (logs[x.id] || {})[f])).join('') + '</div>';
       if (ck && x.cat === 'gym') h += '<p class="pr-gym"><button type="button" class="linkbtn" data-action="tab" data-tab="seances">Note-la dans Séances</button></p>';
       return h + '</li>';
     };
@@ -2752,13 +2765,13 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
     t.removeAttribute('aria-invalid');
     if (isW) {
       const w = Object.assign({}, state.day.prepaW || {});
-      if (v == null) delete w[f]; else w[f] = f === 'legs' ? Math.round(v) : v;
+      if (v == null) delete w[f]; else w[f] = PREPA_INT.includes(f) ? Math.round(v) : v;
       state.day.prepaW = Object.keys(w).length ? w : null;
     } else {
       const id = t.dataset.pl;
       if (!p.byId.has(id)) return;
       const all = Object.assign({}, state.day.prepaLog || {}), lg = Object.assign({}, all[id] || {});
-      if (v == null) delete lg[f]; else lg[f] = v;
+      if (v == null) delete lg[f]; else lg[f] = PREPA_INT.includes(f) ? Math.round(v) : v;
       if (Object.keys(lg).length) all[id] = lg; else delete all[id];
       state.day.prepaLog = Object.keys(all).length ? all : null;
     }
@@ -2798,7 +2811,7 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
     }
     box.innerHTML = '<p class="sub"><strong>' + esc(p.name) + '</strong> · du ' + esc(dfDM.format(dateOf(p.from))) + ' au ' + esc(dfDM.format(dateOf(p.to))) + ' · ' + p.s.length + ' séances' +
       (p.importedAt ? ' · importé ' + esc(agoText(p.importedAt)) : '') + '</p>' +
-      '<p class="aside-text">Bonus d’une séance : environ 0,9\u00a0kcal par kilo et par kilomètre (100\u00a0m de dénivelé comptent comme 1\u00a0km), plus les ateliers. Il s’ajoute aux calories et, divisé par 4, aux glucides. Calculé avec ta dernière pesée : <span id="planKg">' + kg1(prepaWeight()) + '</span>\u00a0kg.</p>' +
+      '<p class="aside-text">Bonus d’une séance : environ 0,9\u00a0kcal par kilo et par kilomètre (100\u00a0m de dénivelé comptent comme 1\u00a0km), plus les ateliers. Il s’ajoute aux calories et, divisé par 4, aux glucides. Calculé avec ta dernière pesée : <span id="planKg">' + kg1(prepaWeight()) + '</span>\u00a0kg. Les km et le D+ que tu notes remplacent ceux prévus.</p>' +
       '<div class="form-foot"><button type="button" class="btn small" data-action="prepa-export">Copier pour la prépa</button><button type="button" class="btn small ghost" data-action="plan-remove">Retirer le plan</button></div>' +
       '<textarea class="pr-out" rows="3" readonly hidden aria-label="Code pour la prépa"></textarea>' +
       '<details class="paste"><summary>Mettre à jour le plan</summary>' + form + '</details>';
@@ -2825,7 +2838,7 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
   }
   /* Code pour la prépa : « NS1. » suivi du JSON en base64url
      { v: 1, app: 'nutrisport', at, r: [début, fin] (période dont les pesées font foi), w: [[date, kg], …], wo: [[date, nom], …],
-       pl: [[date, id, km, min, fc, effort], …] (séances notées ou cochées à la main), pw: [[date, fc au réveil, genou, jambes], …] } */
+       pl: [[date, id, km, min, fc, effort, D+], …] (séances notées ou cochées à la main), pw: [[date, fc au réveil, genou, jambes], …] } */
   function exportForPrepa(btn) {
     const p = state.prepa;
     if (!p) return;
@@ -2843,7 +2856,7 @@ body.has-rest .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bo
       prepaDone(d).forEach(x => {
         const l = lg[x.id];
         if (x.cat === 'race' || (!l && !Array.isArray(d.prepa))) return;
-        pl.push([d.date, x.id, nn(l && l.km), nn(l && l.min), nn(l && l.hr), nn(l && l.rpe)]);
+        pl.push([d.date, x.id, nn(l && l.km), nn(l && l.min), nn(l && l.hr), nn(l && l.rpe), nn(l && l.dp)]);
       });
       if (d.prepaW) pw.push([d.date, nn(d.prepaW.fcr), nn(d.prepaW.knee), nn(d.prepaW.legs)]);
     });
